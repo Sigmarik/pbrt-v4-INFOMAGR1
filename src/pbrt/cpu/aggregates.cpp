@@ -262,6 +262,7 @@ BVHBuildNode *BVHAggregate::buildRecursive(ThreadLocal<Allocator> &threadAllocat
                 break;
             }
             case SplitMethod::SAH:
+            case SplitMethod::SAH3:
             default: {
                 // Partition primitives using approximate SAH
                 if (bvhPrimitives.size() <= 2) {
@@ -273,55 +274,66 @@ BVHBuildNode *BVHAggregate::buildRecursive(ThreadLocal<Allocator> &threadAllocat
                                          return a.Centroid()[dim] < b.Centroid()[dim];
                                      });
 
-                } else {
-                    // Allocate _BVHSplitBucket_ for SAH partition buckets
+                                } else {
                     constexpr int nBuckets = 12;
-                    BVHSplitBucket buckets[nBuckets];
-
-                    // Initialize _BVHSplitBucket_ for SAH partition buckets
-                    for (const auto &prim : bvhPrimitives) {
-                        int b = nBuckets * centroidBounds.Offset(prim.Centroid())[dim];
-                        if (b == nBuckets)
-                            b = nBuckets - 1;
-                        DCHECK_GE(b, 0);
-                        DCHECK_LT(b, nBuckets);
-                        buckets[b].count++;
-                        buckets[b].bounds = Union(buckets[b].bounds, prim.bounds);
-                    }
-
-                    // Compute costs for splitting after each bucket
                     constexpr int nSplits = nBuckets - 1;
-                    Float costs[nSplits] = {};
-                    // Partially initialize _costs_ using a forward scan over splits
-                    int countBelow = 0;
-                    Bounds3f boundBelow;
-                    for (int i = 0; i < nSplits; ++i) {
-                        boundBelow = Union(boundBelow, buckets[i].bounds);
-                        countBelow += buckets[i].count;
-                        costs[i] += countBelow * boundBelow.SurfaceArea();
-                    }
 
-                    // Finish initializing _costs_ using a backward scan over splits
-                    int countAbove = 0;
-                    Bounds3f boundAbove;
-                    for (int i = nSplits; i >= 1; --i) {
-                        boundAbove = Union(boundAbove, buckets[i].bounds);
-                        countAbove += buckets[i].count;
-                        costs[i - 1] += countAbove * boundAbove.SurfaceArea();
-                    }
+                    // "sah" tests only the widest axis; "sah3" tests x, y and z
+                    bool allAxes = (splitMethod == SplitMethod::SAH3);
+                    int dimBegin = allAxes ? 0 : dim;
+                    int dimEnd = allAxes ? 3 : dim + 1;
 
                     // Find bucket to split at that minimizes SAH metric
+                    int bestDim = dim;
                     int minCostSplitBucket = -1;
                     Float minCost = Infinity;
-                    for (int i = 0; i < nSplits; ++i) {
-                        // Compute cost for candidate split and update minimum if
-                        // necessary
-                        if (costs[i] < minCost) {
-                            minCost = costs[i];
-                            minCostSplitBucket = i;
+
+                    for (int d = dimBegin; d < dimEnd; ++d) {
+                        // Skip axes where all centroids coincide (nothing to split)
+                        if (centroidBounds.pMax[d] == centroidBounds.pMin[d])
+                            continue;
+
+                        // Bin primitives along axis d
+                        BVHSplitBucket buckets[nBuckets];
+                        for (const auto &prim : bvhPrimitives) {
+                            int b = nBuckets * centroidBounds.Offset(prim.Centroid())[d];
+                            if (b == nBuckets)
+                                b = nBuckets - 1;
+                            buckets[b].count++;
+                            buckets[b].bounds = Union(buckets[b].bounds, prim.bounds);
+                        }
+
+                        // Forward and backward scans, same as the original code
+                        Float costs[nSplits] = {};
+                        int countBelow = 0;
+                        Bounds3f boundBelow;
+                        for (int i = 0; i < nSplits; ++i) {
+                            boundBelow = Union(boundBelow, buckets[i].bounds);
+                            countBelow += buckets[i].count;
+                            costs[i] += countBelow * boundBelow.SurfaceArea();
+                        }
+                        int countAbove = 0;
+                        Bounds3f boundAbove;
+                        for (int i = nSplits; i >= 1; --i) {
+                            boundAbove = Union(boundAbove, buckets[i].bounds);
+                            countAbove += buckets[i].count;
+                            costs[i - 1] += countAbove * boundAbove.SurfaceArea();
+                        }
+
+                        // Keep the cheapest split over all tested axes
+                        for (int i = 0; i < nSplits; ++i) {
+                            if (costs[i] < minCost) {
+                                minCost = costs[i];
+                                minCostSplitBucket = i;
+                                bestDim = d;
+                            }
                         }
                     }
-                    // Compute leaf cost and SAH split cost for chosen split
+
+                    // The node's split axis is also used later by traversal
+                    // (InitInterior), so it must be the axis actually chosen
+                    dim = bestDim;
+
                     Float leafCost = bvhPrimitives.size();
                     minCost = 1.f / 2.f + minCost / bounds.SurfaceArea();
 
@@ -728,6 +740,8 @@ BVHAggregate *BVHAggregate::Create(std::vector<Primitive> prims,
     BVHAggregate::SplitMethod splitMethod;
     if (splitMethodName == "sah")
         splitMethod = BVHAggregate::SplitMethod::SAH;
+    else if (splitMethodName == "sah3")
+        splitMethod = BVHAggregate::SplitMethod::SAH3;
     else if (splitMethodName == "hlbvh")
         splitMethod = BVHAggregate::SplitMethod::HLBVH;
     else if (splitMethodName == "middle")
