@@ -316,6 +316,7 @@ PBRT_CPU_GPU DirectionCone Triangle::NormalBounds() const {
 PBRT_CPU_GPU pstd::optional<ShapeIntersection> Triangle::Intersect(const Ray &ray, Float tMax) const {
 #ifndef PBRT_IS_GPU_CODE
     ++nTriTests;
+    ++triangleTestsPerformed;
 #endif
     // Get triangle vertices in _p0_, _p1_, and _p2_
     const TriangleMesh *mesh = GetMesh();
@@ -337,6 +338,7 @@ PBRT_CPU_GPU pstd::optional<ShapeIntersection> Triangle::Intersect(const Ray &ra
 PBRT_CPU_GPU bool Triangle::IntersectP(const Ray &ray, Float tMax) const {
 #ifndef PBRT_IS_GPU_CODE
     ++nTriTests;
+    ++triangleTestsPerformed;
 #endif
     // Get triangle vertices in _p0_, _p1_, and _p2_
     const TriangleMesh *mesh = GetMesh();

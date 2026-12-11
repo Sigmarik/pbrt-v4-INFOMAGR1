@@ -587,6 +587,7 @@ pstd::optional<ShapeIntersection> BVHAggregate::Intersect(const Ray &ray,
     }
 
     bvhNodesVisited += nodesVisited;
+    traversalNodesVisited += nodesVisited;
     return si;
 }
 
@@ -609,6 +610,7 @@ bool BVHAggregate::IntersectP(const Ray &ray, Float tMax) const {
                 for (int i = 0; i < node->nPrimitives; ++i) {
                     if (primitives[node->primitivesOffset + i].IntersectP(ray, tMax)) {
                         bvhNodesVisited += nodesVisited;
+                        traversalNodesVisited += nodesVisited;
                         return true;
                     }
                 }
@@ -632,6 +634,7 @@ bool BVHAggregate::IntersectP(const Ray &ray, Float tMax) const {
         }
     }
     bvhNodesVisited += nodesVisited;
+    traversalNodesVisited += nodesVisited;
     return false;
 }
 
@@ -1077,6 +1080,7 @@ pstd::optional<ShapeIntersection> KdTreeAggregate::Intersect(const Ray &ray,
         }
     }
     kdNodesVisited += nodesVisited;
+    traversalNodesVisited += nodesVisited;
     return si;
 }
 
@@ -1102,6 +1106,7 @@ bool KdTreeAggregate::IntersectP(const Ray &ray, Float raytMax) const {
                 const Primitive &p = primitives[node->onePrimitiveIndex];
                 if (p.IntersectP(ray, raytMax)) {
                     kdNodesVisited += nodesVisited;
+                    traversalNodesVisited += nodesVisited;
                     return true;
                 }
             } else {
@@ -1111,6 +1116,7 @@ bool KdTreeAggregate::IntersectP(const Ray &ray, Float raytMax) const {
                     const Primitive &prim = primitives[primitiveIndex];
                     if (prim.IntersectP(ray, raytMax)) {
                         kdNodesVisited += nodesVisited;
+                        traversalNodesVisited += nodesVisited;
                         return true;
                     }
                 }
@@ -1160,6 +1166,7 @@ bool KdTreeAggregate::IntersectP(const Ray &ray, Float raytMax) const {
         }
     }
     kdNodesVisited += nodesVisited;
+    traversalNodesVisited += nodesVisited;
     return false;
 }
 

@@ -292,24 +292,61 @@ void RayIntegrator::EvaluatePixelSample(Point2i pPixel, int sampleIndex, Sampler
 STAT_COUNTER("Intersections/Regular ray intersection tests", nIntersectionTests);
 STAT_COUNTER("Intersections/Shadow ray intersection tests", nShadowTests);
 
+STAT_PIXEL_COUNTER("Primary rays/Nodes visited", primaryNodesVisited);
+STAT_PIXEL_COUNTER("Primary rays/Triangle tests", primaryTriangleTests);
+STAT_PIXEL_COUNTER("Shadow rays/Nodes visited", shadowNodesVisited);
+STAT_PIXEL_COUNTER("Shadow rays/Triangle tests", shadowTriangleTests);
+STAT_PIXEL_COUNTER("Diffuse rays/Nodes visited", diffuseNodesVisited);
+STAT_PIXEL_COUNTER("Diffuse rays/Triangle tests", diffuseTriangleTests);
+
+enum class RayCategory { Other, Primary, Shadow, Diffuse };
+static thread_local RayCategory currentRayCategory = RayCategory::Other;
+
+static void attribute_ray_cost(int64_t nodesVisitedBefore, int64_t triangleTestsBefore) {
+    int64_t nodesVisited = traversalNodesVisited - nodesVisitedBefore;
+    int64_t triangleTests = triangleTestsPerformed - triangleTestsBefore;
+    switch (currentRayCategory) {
+    case RayCategory::Primary:
+        primaryNodesVisited += nodesVisited;
+        primaryTriangleTests += triangleTests;
+        break;
+    case RayCategory::Shadow:
+        shadowNodesVisited += nodesVisited;
+        shadowTriangleTests += triangleTests;
+        break;
+    case RayCategory::Diffuse:
+        diffuseNodesVisited += nodesVisited;
+        diffuseTriangleTests += triangleTests;
+        break;
+    case RayCategory::Other:
+        break;
+    }
+}
+
 // Integrator Method Definitions
 pstd::optional<ShapeIntersection> Integrator::Intersect(const Ray &ray,
                                                         Float tMax) const {
     ++nIntersectionTests;
     DCHECK_NE(ray.d, Vector3f(0, 0, 0));
-    if (aggregate)
-        return aggregate.Intersect(ray, tMax);
-    else
+    if (!aggregate)
         return {};
+    int64_t nodesVisitedBefore = traversalNodesVisited;
+    int64_t triangleTestsBefore = triangleTestsPerformed;
+    pstd::optional<ShapeIntersection> intersection = aggregate.Intersect(ray, tMax);
+    attribute_ray_cost(nodesVisitedBefore, triangleTestsBefore);
+    return intersection;
 }
 
 bool Integrator::IntersectP(const Ray &ray, Float tMax) const {
     ++nShadowTests;
     DCHECK_NE(ray.d, Vector3f(0, 0, 0));
-    if (aggregate)
-        return aggregate.IntersectP(ray, tMax);
-    else
+    if (!aggregate)
         return false;
+    int64_t nodesVisitedBefore = traversalNodesVisited;
+    int64_t triangleTestsBefore = triangleTestsPerformed;
+    bool occluded = aggregate.IntersectP(ray, tMax);
+    attribute_ray_cost(nodesVisitedBefore, triangleTestsBefore);
+    return occluded;
 }
 
 SampledSpectrum Integrator::Tr(const Interaction &p0, const Interaction &p1,
@@ -966,7 +1003,9 @@ SampledSpectrum VolPathIntegrator::Li(RayDifferential ray, SampledWavelengths &l
         PBRT_DBG("%s\n", StringPrintf("Path tracer depth %d, current L = %s, beta = %s\n",
                                       depth, L, beta)
                              .c_str());
+        currentRayCategory = depth == 0 ? RayCategory::Primary : RayCategory::Diffuse;
         pstd::optional<ShapeIntersection> si = Intersect(ray);
+        currentRayCategory = RayCategory::Other;
         if (ray.medium) {
             // Sample the participating medium
             bool scattered = false, terminated = false;
@@ -1155,7 +1194,10 @@ SampledSpectrum VolPathIntegrator::Li(RayDifferential ray, SampledWavelengths &l
 
         // Sample illumination from lights to find attenuated path contribution
         if (IsNonSpecular(bsdf.Flags())) {
+            // Only shadow rays from the camera-visible point count, so indirect light does not skew them
+            currentRayCategory = depth == 1 ? RayCategory::Shadow : RayCategory::Other;
             L += SampleLd(isect, &bsdf, lambda, sampler, beta, r_u);
+            currentRayCategory = RayCategory::Other;
             DCHECK(IsInf(L.y(lambda)) == false);
         }
         prevIntrContext = LightSampleContext(isect);

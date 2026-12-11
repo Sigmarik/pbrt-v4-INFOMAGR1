@@ -34,6 +34,8 @@ struct ThreadStatsState {
 // Statistics Local Variables
 static std::vector<StatRegisterer::AccumFunc> *statFuncs;
 
+thread_local int64_t traversalNodesVisited = 0, triangleTestsPerformed = 0;
+
 bool pixelStatsEnabled = false;
 static thread_local ThreadStatsState threadStatsState;
 
@@ -445,9 +447,6 @@ void StatsWritePixelImages() {
 }
 
 void StatsAccumulator::WritePixelImages() const {
-    // FIXME: do this where?
-    CHECK(stats->pixelTime.Write(pixelStatsBaseName + "-time.exr"));
-
     auto rewriteSlashes = [](std::string s) {
         for (size_t i = 0; i < s.size(); ++i)
             if (s[i] == '/')
