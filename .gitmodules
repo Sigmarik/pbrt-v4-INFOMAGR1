@@ -36,3 +36,6 @@
 [submodule "src/ext/zlib"]
 	path = src/ext/zlib
 	url = https://github.com/madler/zlib.git
+[submodule "resources/scenes"]
+	path = resources/scenes
+	url = https://github.com/mmp/pbrt-v4-scenes.git
