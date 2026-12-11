@@ -1349,6 +1349,12 @@ std::vector<Light> BasicScene::CreateLights(
     return lights;
 }
 
+static Primitive CreateInstanceAggregate(std::vector<Primitive> prims) {
+    if (Options->aggregate.empty())
+        return new BVHAggregate(std::move(prims));
+    return CreateAccelerator(Options->aggregate, std::move(prims), ParameterDictionary());
+}
+
 Primitive BasicScene::CreateAggregate(
     const NamedTextures &textures,
     const std::map<int, pstd::vector<Light> *> &shapeIndexToAreaLights,
@@ -1498,7 +1504,7 @@ Primitive BasicScene::CreateAggregate(
 
             // Create single _Primitive_ for _prims_
             if (prims.size() > 1) {
-                Primitive bvh = new BVHAggregate(std::move(prims));
+                Primitive bvh = CreateInstanceAggregate(std::move(prims));
                 prims.clear();
                 prims.push_back(bvh);
             }
@@ -1539,7 +1545,7 @@ Primitive BasicScene::CreateAggregate(
                                   movingInstancePrimitives.end());
 
         if (instancePrimitives.size() > 1) {
-            Primitive bvh = new BVHAggregate(std::move(instancePrimitives));
+            Primitive bvh = CreateInstanceAggregate(std::move(instancePrimitives));
             instancePrimitives.clear();
             instancePrimitives.push_back(bvh);
         }
@@ -1583,9 +1589,12 @@ Primitive BasicScene::CreateAggregate(
     // Accelerator
     Primitive aggregate = nullptr;
     LOG_VERBOSE("Starting top-level accelerator");
-    if (!primitives.empty())
+    if (!primitives.empty() && Options->aggregate.empty())
         aggregate = CreateAccelerator(accelerator.name, std::move(primitives),
                                       accelerator.parameters);
+    else if (!primitives.empty())
+        aggregate = CreateAccelerator(Options->aggregate, std::move(primitives),
+                                      ParameterDictionary());
     LOG_VERBOSE("Finished top-level accelerator");
     return aggregate;
 }

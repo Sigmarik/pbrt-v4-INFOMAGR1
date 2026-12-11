@@ -1,0 +1,5 @@
+model,aggregate,node-visits,intersection-tests,time
+lte-orb,bvh,renders/lte-orb_lte-orb-simple-ball_bvh-BVH_Nodes visited.exr,renders/lte-orb_lte-orb-simple-ball_bvh-Intersections_Ray-Triangle intersection tests.exr,renders/lte-orb_lte-orb-simple-ball_bvh-time.exr
+lte-orb,kdtree,renders/lte-orb_lte-orb-simple-ball_kdtree-Kd-Tree_Nodes visited.exr,renders/lte-orb_lte-orb-simple-ball_kdtree-Intersections_Ray-Triangle intersection tests.exr,renders/lte-orb_lte-orb-simple-ball_kdtree-time.exr
+dambreak,bvh,renders/dambreak_dambreak0_bvh-BVH_Nodes visited.exr,renders/dambreak_dambreak0_bvh-Intersections_Ray-Triangle intersection tests.exr,renders/dambreak_dambreak0_bvh-time.exr
+dambreak,kdtree,renders/dambreak_dambreak0_kdtree-Kd-Tree_Nodes visited.exr,renders/dambreak_dambreak0_kdtree-Intersections_Ray-Triangle intersection tests.exr,renders/dambreak_dambreak0_kdtree-time.exr

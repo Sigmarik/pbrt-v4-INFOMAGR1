@@ -55,6 +55,7 @@ Rendering options:
   --gpu-device <index>          Use specified GPU for rendering.)"
 #endif
             R"(
+  --aggregate <name>            Override the scene's accelerator ("bvh" or "kdtree").
   --help                        Print this help text.
   --interactive                 Enable interactive rendering mode.
   --mse-reference-image         Filename for reference image to use for MSE computation.
@@ -158,6 +159,7 @@ int main(int argc, char *argv[]) {
             options.pixelMaterial = Point2i(p[0], p[1]);
         } else if (
 #ifdef PBRT_BUILD_GPU_RENDERER
+            ParseArg(&iter, args.end(), "aggregate", &options.aggregate, onError) ||
             ParseArg(&iter, args.end(), "gpu", &options.useGPU, onError) ||
             ParseArg(&iter, args.end(), "gpu-device", &options.gpuDevice, onError) ||
 #endif

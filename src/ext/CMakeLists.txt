@@ -30,8 +30,10 @@ set_property (TARGET deflate PROPERTY FOLDER "ext")
 ###########################################################################
 # zlib
 
-find_package (ZLIB)
-if (NOT ZLIB_FOUND)
+if (NOT ZLIB_LIBRARY STREQUAL "zlibstatic")
+    find_package (ZLIB)
+endif ()
+if (NOT ZLIB_FOUND OR ZLIB_LIBRARY STREQUAL "zlibstatic")
     # Build zlib
     set (ZLIB_BUILD_STATIC_LIBS ON CACHE BOOL " " FORCE)
     set (ZLIB_BUILD_SHARED_LIBS OFF CACHE BOOL " " FORCE)
