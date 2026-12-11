@@ -23,7 +23,6 @@
       email: "r.rezafaizabdillahtinosaputra@students.uu.nl"
     ),
   ),
-  // index-terms: ("Scientific writing", "Typesetting", "Document creation", "Syntax"),
   bibliography: bibliography("literature.bib"),
 )
 
