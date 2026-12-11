@@ -8,3 +8,8 @@ src/build
 .cache/
 /.vs
 /docs/.vs
+
+*.exr
+*.png
+*.jpg
+!renders/*
