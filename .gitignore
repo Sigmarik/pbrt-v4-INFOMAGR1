@@ -13,3 +13,5 @@ src/build
 *.png
 *.jpg
 !renders/*
+
+doc/*.pdf
