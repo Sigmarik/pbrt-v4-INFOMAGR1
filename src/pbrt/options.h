@@ -47,6 +47,7 @@ struct PBRTOptions : BasicPBRTOptions {
     bool quickRender = false;
     bool upgrade = false;
     std::string aggregate;
+    std::string bvhSplitMethod;
     std::string imageFile;
     std::string mseReferenceImage, mseReferenceOutput;
     std::string debugStart;

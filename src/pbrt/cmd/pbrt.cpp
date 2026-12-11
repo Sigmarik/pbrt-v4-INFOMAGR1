@@ -56,6 +56,8 @@ Rendering options:
 #endif
             R"(
   --aggregate <name>            Override the scene's accelerator ("bvh" or "kdtree").
+  --splitmethod <name>          Override the BVH split method ("sah", "sah3", "hlbvh",
+                                "middle" or "equal").
   --help                        Print this help text.
   --interactive                 Enable interactive rendering mode.
   --mse-reference-image         Filename for reference image to use for MSE computation.
@@ -159,10 +161,11 @@ int main(int argc, char *argv[]) {
             options.pixelMaterial = Point2i(p[0], p[1]);
         } else if (
 #ifdef PBRT_BUILD_GPU_RENDERER
-            ParseArg(&iter, args.end(), "aggregate", &options.aggregate, onError) ||
             ParseArg(&iter, args.end(), "gpu", &options.useGPU, onError) ||
             ParseArg(&iter, args.end(), "gpu-device", &options.gpuDevice, onError) ||
 #endif
+            ParseArg(&iter, args.end(), "aggregate", &options.aggregate, onError) ||
+            ParseArg(&iter, args.end(), "splitmethod", &options.bvhSplitMethod, onError) ||
             ParseArg(&iter, args.end(), "debugstart", &options.debugStart, onError) ||
             ParseArg(&iter, args.end(), "disable-image-textures",
                      &options.disableImageTextures, onError) ||

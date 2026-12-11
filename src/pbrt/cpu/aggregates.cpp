@@ -5,6 +5,7 @@
 #include <pbrt/cpu/aggregates.h>
 
 #include <pbrt/interaction.h>
+#include <pbrt/options.h>
 #include <pbrt/paramdict.h>
 #include <pbrt/shapes.h>
 #include <pbrt/util/error.h>
@@ -739,7 +740,9 @@ BVHBuildNode *BVHAggregate::buildUpperSAH(Allocator alloc,
 
 BVHAggregate *BVHAggregate::Create(std::vector<Primitive> prims,
                                    const ParameterDictionary &parameters) {
-    std::string splitMethodName = parameters.GetOneString("splitmethod", "sah");
+    std::string splitMethodName = Options->bvhSplitMethod.empty()
+                                      ? parameters.GetOneString("splitmethod", "sah")
+                                      : Options->bvhSplitMethod;
     BVHAggregate::SplitMethod splitMethod;
     if (splitMethodName == "sah")
         splitMethod = BVHAggregate::SplitMethod::SAH;
