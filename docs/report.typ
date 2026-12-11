@@ -1,3 +1,6 @@
+// If you are looking for a way to compile this document into PDF please refer to the Typst documentation.
+// https://github.com/typst/typst
+
 #import "@preview/charged-ieee:0.1.4": ieee
 
 #show: ieee.with(
