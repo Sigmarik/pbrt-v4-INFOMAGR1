@@ -135,15 +135,52 @@ struct alignas(32) LinearBVHNode {
         int firstChildOffset;   // interior
     };
     uint16_t nPrimitives;  // 0 -> interior node
-    uint8_t axis;          // interior node: xyz
+    // Interior node children form two groups of 1 or 2 nodes; _axis_ orders the groups,
+    // group axes order the children within a group
+    uint8_t axis : 2;
+    uint8_t firstGroupAxis : 2;
+    uint8_t secondGroupAxis : 2;
+    uint8_t firstGroupSize : 2;
+    uint8_t secondGroupSize : 2;
 };
+
+static void push_child_group(int groupOffset, int groupSize, int groupAxis,
+                             const int dirIsNeg[3], int *nodesToVisit, int *toVisitOffset) {
+    if (groupSize == 1) {
+        nodesToVisit[(*toVisitOffset)++] = groupOffset;
+        return;
+    }
+    int nearChild = dirIsNeg[groupAxis] ? groupOffset + 1 : groupOffset;
+    int farChild = dirIsNeg[groupAxis] ? groupOffset : groupOffset + 1;
+    nodesToVisit[(*toVisitOffset)++] = farChild;
+    nodesToVisit[(*toVisitOffset)++] = nearChild;
+}
+
+static int push_children_and_pop_nearest(const LinearBVHNode &node, const int dirIsNeg[3],
+                                         int *nodesToVisit, int *toVisitOffset) {
+    int firstGroupOffset = node.firstChildOffset;
+    int secondGroupOffset = node.firstChildOffset + node.firstGroupSize;
+    if (dirIsNeg[node.axis]) {
+        push_child_group(firstGroupOffset, node.firstGroupSize, node.firstGroupAxis, dirIsNeg,
+                         nodesToVisit, toVisitOffset);
+        push_child_group(secondGroupOffset, node.secondGroupSize, node.secondGroupAxis,
+                         dirIsNeg, nodesToVisit, toVisitOffset);
+    } else {
+        push_child_group(secondGroupOffset, node.secondGroupSize, node.secondGroupAxis,
+                         dirIsNeg, nodesToVisit, toVisitOffset);
+        push_child_group(firstGroupOffset, node.firstGroupSize, node.firstGroupAxis, dirIsNeg,
+                         nodesToVisit, toVisitOffset);
+    }
+    return nodesToVisit[--*toVisitOffset];
+}
 
 // BVHAggregate Method Definitions
 BVHAggregate::BVHAggregate(std::vector<Primitive> prims, int maxPrimsInNode,
-                           SplitMethod splitMethod)
+                           SplitMethod splitMethod, bool fourWide)
     : maxPrimsInNode(std::min(255, maxPrimsInNode)),
       primitives(std::move(prims)),
-      splitMethod(splitMethod) {
+      splitMethod(splitMethod),
+      fourWide(fourWide) {
     CHECK(!primitives.empty());
     // Build BVH from _primitives_
     // Initialize _bvhPrimitives_ array for primitives
@@ -180,15 +217,18 @@ BVHAggregate::BVHAggregate(std::vector<Primitive> prims, int maxPrimsInNode,
     // Convert BVH into compact representation in _nodes_ array
     bvhPrimitives.resize(0);
     bvhPrimitives.shrink_to_fit();
-    LOG_VERBOSE("BVH created with %d nodes for %d primitives (%.2f MB)",
-                totalNodes.load(), (int)primitives.size(),
-                float(totalNodes.load() * sizeof(LinearBVHNode)) / (1024.f * 1024.f));
-    treeBytes += totalNodes * sizeof(LinearBVHNode) + sizeof(*this) +
-                 primitives.size() * sizeof(primitives[0]);
     nodes = new LinearBVHNode[totalNodes];
     int offset = 0;
     flattenBVH(root, &offset);
-    CHECK_EQ(totalNodes.load(), offset);
+    if (fourWide)
+        CHECK_LE(offset, totalNodes.load());
+    else
+        CHECK_EQ(offset, totalNodes.load());
+    LOG_VERBOSE("BVH created with %d nodes for %d primitives (%.2f MB)", offset,
+                (int)primitives.size(),
+                float(offset * sizeof(LinearBVHNode)) / (1024.f * 1024.f));
+    treeBytes += offset * sizeof(LinearBVHNode) + sizeof(*this) +
+                 primitives.size() * sizeof(primitives[0]);
 }
 
 BVHBuildNode *BVHAggregate::buildRecursive(ThreadLocal<Allocator> &threadAllocators,
@@ -521,6 +561,16 @@ void BVHAggregate::flattenBVH(BVHBuildNode *root, int *offset) {
         BVHBuildNode *buildNode = nullptr;
         int linearIndex = 0;
     };
+    struct ChildGroup {
+        BVHBuildNode *nodes[2] = {};
+        int size = 0;
+        int axis = 0;
+    };
+    auto makeGroup = [this](BVHBuildNode *child) -> ChildGroup {
+        if (fourWide && child->nPrimitives == 0)
+            return {{child->children[0], child->children[1]}, 2, child->splitAxis};
+        return {{child, nullptr}, 1, 0};
+    };
 
     std::queue<PendingNode> queue;
     queue.push({root, (*offset)++});
@@ -536,11 +586,18 @@ void BVHAggregate::flattenBVH(BVHBuildNode *root, int *offset) {
             linearNode->primitivesOffset = node->firstPrimOffset;
             linearNode->nPrimitives = node->nPrimitives;
         } else {
+            ChildGroup firstGroup = makeGroup(node->children[0]);
+            ChildGroup secondGroup = makeGroup(node->children[1]);
             linearNode->axis = node->splitAxis;
+            linearNode->firstGroupAxis = firstGroup.axis;
+            linearNode->secondGroupAxis = secondGroup.axis;
+            linearNode->firstGroupSize = firstGroup.size;
+            linearNode->secondGroupSize = secondGroup.size;
             linearNode->nPrimitives = 0;
             linearNode->firstChildOffset = *offset;
-            queue.push({node->children[0], (*offset)++});
-            queue.push({node->children[1], (*offset)++});
+            for (const ChildGroup &group : {firstGroup, secondGroup})
+                for (int childIndex = 0; childIndex < group.size; ++childIndex)
+                    queue.push({group.nodes[childIndex], (*offset)++});
         }
     }
 }
@@ -559,7 +616,7 @@ pstd::optional<ShapeIntersection> BVHAggregate::Intersect(const Ray &ray,
     int dirIsNeg[3] = {int(invDir.x < 0), int(invDir.y < 0), int(invDir.z < 0)};
     // Follow ray through BVH nodes to find primitive intersections
     int toVisitOffset = 0, currentNodeIndex = 0;
-    int nodesToVisit[64];
+    int nodesToVisit[128];
     int nodesVisited = 0;
     while (true) {
         ++nodesVisited;
@@ -582,14 +639,8 @@ pstd::optional<ShapeIntersection> BVHAggregate::Intersect(const Ray &ray,
                 currentNodeIndex = nodesToVisit[--toVisitOffset];
 
             } else {
-                // Put far BVH node on _nodesToVisit_ stack, advance to near node
-                if (dirIsNeg[node->axis]) {
-                    nodesToVisit[toVisitOffset++] = node->firstChildOffset;
-                    currentNodeIndex = node->firstChildOffset + 1;
-                } else {
-                    nodesToVisit[toVisitOffset++] = node->firstChildOffset + 1;
-                    currentNodeIndex = node->firstChildOffset;
-                }
+                currentNodeIndex = push_children_and_pop_nearest(*node, dirIsNeg, nodesToVisit,
+                                                                 &toVisitOffset);
             }
         } else {
             if (toVisitOffset == 0)
@@ -609,7 +660,7 @@ bool BVHAggregate::IntersectP(const Ray &ray, Float tMax) const {
     Vector3f invDir(1.f / ray.d.x, 1.f / ray.d.y, 1.f / ray.d.z);
     int dirIsNeg[3] = {static_cast<int>(invDir.x < 0), static_cast<int>(invDir.y < 0),
                        static_cast<int>(invDir.z < 0)};
-    int nodesToVisit[64];
+    int nodesToVisit[128];
     int toVisitOffset = 0, currentNodeIndex = 0;
     int nodesVisited = 0;
 
@@ -630,14 +681,8 @@ bool BVHAggregate::IntersectP(const Ray &ray, Float tMax) const {
                     break;
                 currentNodeIndex = nodesToVisit[--toVisitOffset];
             } else {
-                if (dirIsNeg[node->axis] != 0) {
-                    /// second child first
-                    nodesToVisit[toVisitOffset++] = node->firstChildOffset;
-                    currentNodeIndex = node->firstChildOffset + 1;
-                } else {
-                    nodesToVisit[toVisitOffset++] = node->firstChildOffset + 1;
-                    currentNodeIndex = node->firstChildOffset;
-                }
+                currentNodeIndex = push_children_and_pop_nearest(*node, dirIsNeg, nodesToVisit,
+                                                                 &toVisitOffset);
             }
         } else {
             if (toVisitOffset == 0)
@@ -771,7 +816,7 @@ BVHAggregate *BVHAggregate::Create(std::vector<Primitive> prims,
     }
 
     int maxPrimsInNode = parameters.GetOneInt("maxnodeprims", 4);
-    return new BVHAggregate(std::move(prims), maxPrimsInNode, splitMethod);
+    return new BVHAggregate(std::move(prims), maxPrimsInNode, splitMethod, Options->bvh4);
 }
 
 // KdNodeToVisit Definition

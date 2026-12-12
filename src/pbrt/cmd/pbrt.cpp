@@ -58,6 +58,7 @@ Rendering options:
   --aggregate <name>            Override the scene's accelerator ("bvh" or "kdtree").
   --splitmethod <name>          Override the BVH split method ("sah", "sah3", "hlbvh",
                                 "middle" or "equal").
+  --bvh4                        Collapse the built BVH into a 4-wide BVH.
   --help                        Print this help text.
   --interactive                 Enable interactive rendering mode.
   --mse-reference-image         Filename for reference image to use for MSE computation.
@@ -166,6 +167,7 @@ int main(int argc, char *argv[]) {
 #endif
             ParseArg(&iter, args.end(), "aggregate", &options.aggregate, onError) ||
             ParseArg(&iter, args.end(), "splitmethod", &options.bvhSplitMethod, onError) ||
+            ParseArg(&iter, args.end(), "bvh4", &options.bvh4, onError) ||
             ParseArg(&iter, args.end(), "debugstart", &options.debugStart, onError) ||
             ParseArg(&iter, args.end(), "disable-image-textures",
                      &options.disableImageTextures, onError) ||
