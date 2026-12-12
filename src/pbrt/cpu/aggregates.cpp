@@ -17,6 +17,7 @@
 #include <pbrt/util/stats.h>
 
 #include <algorithm>
+#include <queue>
 #include <tuple>
 
 namespace pbrt {
@@ -131,7 +132,7 @@ struct alignas(32) LinearBVHNode {
     Bounds3f bounds;
     union {
         int primitivesOffset;   // leaf
-        int secondChildOffset;  // interior
+        int firstChildOffset;   // interior
     };
     uint16_t nPrimitives;  // 0 -> interior node
     uint8_t axis;          // interior node: xyz
@@ -515,23 +516,33 @@ BVHBuildNode *BVHAggregate::emitLBVH(BVHBuildNode *&buildNodes,
     }
 }
 
-int BVHAggregate::flattenBVH(BVHBuildNode *node, int *offset) {
-    LinearBVHNode *linearNode = &nodes[*offset];
-    linearNode->bounds = node->bounds;
-    int nodeOffset = (*offset)++;
-    if (node->nPrimitives > 0) {
-        CHECK(!node->children[0] && !node->children[1]);
-        CHECK_LT(node->nPrimitives, 65536);
-        linearNode->primitivesOffset = node->firstPrimOffset;
-        linearNode->nPrimitives = node->nPrimitives;
-    } else {
-        // Create interior flattened BVH node
-        linearNode->axis = node->splitAxis;
-        linearNode->nPrimitives = 0;
-        flattenBVH(node->children[0], offset);
-        linearNode->secondChildOffset = flattenBVH(node->children[1], offset);
+void BVHAggregate::flattenBVH(BVHBuildNode *root, int *offset) {
+    struct PendingNode {
+        BVHBuildNode *buildNode = nullptr;
+        int linearIndex = 0;
+    };
+
+    std::queue<PendingNode> queue;
+    queue.push({root, (*offset)++});
+    while (!queue.empty()) {
+        PendingNode pending = queue.front();
+        queue.pop();
+        BVHBuildNode *node = pending.buildNode;
+        LinearBVHNode *linearNode = &nodes[pending.linearIndex];
+        linearNode->bounds = node->bounds;
+        if (node->nPrimitives > 0) {
+            CHECK(!node->children[0] && !node->children[1]);
+            CHECK_LT(node->nPrimitives, 65536);
+            linearNode->primitivesOffset = node->firstPrimOffset;
+            linearNode->nPrimitives = node->nPrimitives;
+        } else {
+            linearNode->axis = node->splitAxis;
+            linearNode->nPrimitives = 0;
+            linearNode->firstChildOffset = *offset;
+            queue.push({node->children[0], (*offset)++});
+            queue.push({node->children[1], (*offset)++});
+        }
     }
-    return nodeOffset;
 }
 
 Bounds3f BVHAggregate::Bounds() const {
@@ -573,11 +584,11 @@ pstd::optional<ShapeIntersection> BVHAggregate::Intersect(const Ray &ray,
             } else {
                 // Put far BVH node on _nodesToVisit_ stack, advance to near node
                 if (dirIsNeg[node->axis]) {
-                    nodesToVisit[toVisitOffset++] = currentNodeIndex + 1;
-                    currentNodeIndex = node->secondChildOffset;
+                    nodesToVisit[toVisitOffset++] = node->firstChildOffset;
+                    currentNodeIndex = node->firstChildOffset + 1;
                 } else {
-                    nodesToVisit[toVisitOffset++] = node->secondChildOffset;
-                    currentNodeIndex = currentNodeIndex + 1;
+                    nodesToVisit[toVisitOffset++] = node->firstChildOffset + 1;
+                    currentNodeIndex = node->firstChildOffset;
                 }
             }
         } else {
@@ -621,11 +632,11 @@ bool BVHAggregate::IntersectP(const Ray &ray, Float tMax) const {
             } else {
                 if (dirIsNeg[node->axis] != 0) {
                     /// second child first
-                    nodesToVisit[toVisitOffset++] = currentNodeIndex + 1;
-                    currentNodeIndex = node->secondChildOffset;
+                    nodesToVisit[toVisitOffset++] = node->firstChildOffset;
+                    currentNodeIndex = node->firstChildOffset + 1;
                 } else {
-                    nodesToVisit[toVisitOffset++] = node->secondChildOffset;
-                    currentNodeIndex = currentNodeIndex + 1;
+                    nodesToVisit[toVisitOffset++] = node->firstChildOffset + 1;
+                    currentNodeIndex = node->firstChildOffset;
                 }
             }
         } else {

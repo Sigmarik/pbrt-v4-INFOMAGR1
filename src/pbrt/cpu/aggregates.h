@@ -60,7 +60,7 @@ class BVHAggregate {
     BVHBuildNode *buildUpperSAH(Allocator alloc,
                                 std::vector<BVHBuildNode *> &treeletRoots, int start,
                                 int end, std::atomic<int> *totalNodes) const;
-    int flattenBVH(BVHBuildNode *node, int *offset);
+    void flattenBVH(BVHBuildNode *root, int *offset);
 
     // BVHAggregate Private Members
     int maxPrimsInNode;
