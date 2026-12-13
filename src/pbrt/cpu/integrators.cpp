@@ -298,25 +298,56 @@ STAT_PIXEL_COUNTER("Shadow rays/Nodes visited", shadowNodesVisited);
 STAT_PIXEL_COUNTER("Shadow rays/Triangle tests", shadowTriangleTests);
 STAT_PIXEL_COUNTER("Diffuse rays/Nodes visited", diffuseNodesVisited);
 STAT_PIXEL_COUNTER("Diffuse rays/Triangle tests", diffuseTriangleTests);
+STAT_PIXEL_COUNTER("Primary rays/Rays", primaryRays);
+STAT_PIXEL_COUNTER("Shadow rays/Rays", shadowRays);
+STAT_PIXEL_COUNTER("Diffuse rays/Rays", diffuseRays);
+STAT_INT_DISTRIBUTION("Per ray/Primary nodes visited", primaryNodesPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Primary triangle tests", primaryTrianglesPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Shadow nodes visited", shadowNodesPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Shadow triangle tests", shadowTrianglesPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Diffuse nodes visited", diffuseNodesPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Diffuse triangle tests", diffuseTrianglesPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Primary interior nodes expanded", primaryExpandedPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Shadow interior nodes expanded", shadowExpandedPerRay);
+STAT_INT_DISTRIBUTION("Per ray/Diffuse interior nodes expanded", diffuseExpandedPerRay);
 
 enum class RayCategory { Other, Primary, Shadow, Diffuse };
 static thread_local RayCategory currentRayCategory = RayCategory::Other;
 
-static void attribute_ray_cost(int64_t nodesVisitedBefore, int64_t triangleTestsBefore) {
-    int64_t nodesVisited = traversalNodesVisited - nodesVisitedBefore;
-    int64_t triangleTests = triangleTestsPerformed - triangleTestsBefore;
+struct TraversalCounters {
+    int64_t nodesVisited = traversalNodesVisited;
+    int64_t triangleTests = triangleTestsPerformed;
+    int64_t nodesExpanded = interiorNodesExpanded;
+};
+
+static void attribute_ray_cost(const TraversalCounters &before) {
+    int64_t nodesVisited = traversalNodesVisited - before.nodesVisited;
+    int64_t triangleTests = triangleTestsPerformed - before.triangleTests;
+    int64_t nodesExpanded = interiorNodesExpanded - before.nodesExpanded;
     switch (currentRayCategory) {
     case RayCategory::Primary:
         primaryNodesVisited += nodesVisited;
         primaryTriangleTests += triangleTests;
+        ++primaryRays;
+        primaryNodesPerRay << nodesVisited;
+        primaryTrianglesPerRay << triangleTests;
+        primaryExpandedPerRay << nodesExpanded;
         break;
     case RayCategory::Shadow:
         shadowNodesVisited += nodesVisited;
         shadowTriangleTests += triangleTests;
+        ++shadowRays;
+        shadowNodesPerRay << nodesVisited;
+        shadowTrianglesPerRay << triangleTests;
+        shadowExpandedPerRay << nodesExpanded;
         break;
     case RayCategory::Diffuse:
         diffuseNodesVisited += nodesVisited;
         diffuseTriangleTests += triangleTests;
+        ++diffuseRays;
+        diffuseNodesPerRay << nodesVisited;
+        diffuseTrianglesPerRay << triangleTests;
+        diffuseExpandedPerRay << nodesExpanded;
         break;
     case RayCategory::Other:
         break;
@@ -330,10 +361,9 @@ pstd::optional<ShapeIntersection> Integrator::Intersect(const Ray &ray,
     DCHECK_NE(ray.d, Vector3f(0, 0, 0));
     if (!aggregate)
         return {};
-    int64_t nodesVisitedBefore = traversalNodesVisited;
-    int64_t triangleTestsBefore = triangleTestsPerformed;
+    TraversalCounters before;
     pstd::optional<ShapeIntersection> intersection = aggregate.Intersect(ray, tMax);
-    attribute_ray_cost(nodesVisitedBefore, triangleTestsBefore);
+    attribute_ray_cost(before);
     return intersection;
 }
 
@@ -342,10 +372,9 @@ bool Integrator::IntersectP(const Ray &ray, Float tMax) const {
     DCHECK_NE(ray.d, Vector3f(0, 0, 0));
     if (!aggregate)
         return false;
-    int64_t nodesVisitedBefore = traversalNodesVisited;
-    int64_t triangleTestsBefore = triangleTestsPerformed;
+    TraversalCounters before;
     bool occluded = aggregate.IntersectP(ray, tMax);
-    attribute_ray_cost(nodesVisitedBefore, triangleTestsBefore);
+    attribute_ray_cost(before);
     return occluded;
 }
 

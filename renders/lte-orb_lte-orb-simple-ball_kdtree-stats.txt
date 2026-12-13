@@ -1,0 +1,41 @@
+Statistics:
+  Diffuse rays
+    Nodes visited                                              1528590977
+    Rays                                                         23477874
+    Triangle tests                                              353727572
+  Geometry
+    Buffer cache hits                                    0 /           16 (0.00%)
+    Triangles per mesh                             5237888 /            4 (1309472.00x)
+  Integrator
+    Camera rays traced                                           23040000
+    Surface interactions                                         32187764
+  Intersections
+    Regular ray intersection tests                               71355957
+    Ray-Triangle intersection tests               56344661 /   1082380007 (0.05x)
+  Kd-Tree
+    Nodes visited                                              4663080079
+  Memory
+    Film pixels                                                     16.48 MiB
+    Light BVH                                                        0.05 kB
+    Measured BRDF data                                               7.16 MiB
+    Primitives                                                      79.92 MiB
+    Triangles                                                       39.96 MiB
+    Unreported / unused                                            995.73 MiB
+  Per ray
+    Diffuse nodes visited                                           65.108 avg [range 6 - 2104]
+    Diffuse triangle tests                                          15.066 avg [range 0 - 2963]
+    Primary nodes visited                                           66.761 avg [range 13 - 1154]
+    Primary triangle tests                                          13.837 avg [range 1 - 1034]
+    Shadow nodes visited                                            62.627 avg [range 6 - 2128]
+    Shadow triangle tests                                           16.104 avg [range 0 - 4584]
+  Primary rays
+    Nodes visited                                              1538176032
+    Rays                                                         23040000
+    Triangle tests                                              318813332
+  Scene
+    Lights                                                              1
+    Materials                                                           3
+  Shadow rays
+    Nodes visited                                              1199680970
+    Rays                                                         19156014
+    Triangle tests                                              308479930

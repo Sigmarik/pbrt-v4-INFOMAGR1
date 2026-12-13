@@ -105,6 +105,34 @@ class KdTreeAggregate {
     Bounds3f bounds;
 };
 
+struct LinearBIHNode;
+
+// BIHAggregate Definition
+class BIHAggregate {
+  public:
+    // BIHAggregate Public Methods
+    BIHAggregate(std::vector<Primitive> p, int maxPrimsInNode = 1);
+    static BIHAggregate *Create(std::vector<Primitive> prims,
+                                const ParameterDictionary &parameters);
+    pstd::optional<ShapeIntersection> Intersect(const Ray &ray, Float tMax) const;
+
+    Bounds3f Bounds() const { return bounds; }
+
+    bool IntersectP(const Ray &ray, Float tMax) const;
+
+  private:
+    // BIHAggregate Private Methods
+    void buildRecursive(std::vector<LinearBIHNode> &linearNodes, int nodeIndex,
+                        pstd::span<BVHPrimitive> bihPrimitives, int firstPrimOffset,
+                        const Bounds3f &region, int depth);
+
+    // BIHAggregate Private Members
+    int maxPrimsInNode;
+    std::vector<Primitive> primitives;
+    LinearBIHNode *nodes = nullptr;
+    Bounds3f bounds;
+};
+
 }  // namespace pbrt
 
 #endif  // PBRT_CPU_AGGREGATES_H
