@@ -34,7 +34,7 @@ struct ThreadStatsState {
 // Statistics Local Variables
 static std::vector<StatRegisterer::AccumFunc> *statFuncs;
 
-thread_local int64_t traversalNodesVisited = 0, triangleTestsPerformed = 0;
+thread_local int64_t traversalNodesVisited = 0, triangleTestsPerformed = 0, interiorNodesExpanded = 0;
 
 bool pixelStatsEnabled = false;
 static thread_local ThreadStatsState threadStatsState;

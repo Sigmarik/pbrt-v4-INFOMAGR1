@@ -71,7 +71,7 @@ HaltonSampler *HaltonSampler::Create(const ParameterDictionary &parameters,
     if (Options->pixelSamples)
         nsamp = *Options->pixelSamples;
     int seed = parameters.GetOneInt("seed", Options->seed);
-    if (Options->quickRender)
+    if (Options->quickRender && !Options->pixelSamples)
         nsamp = 1;
 
     RandomizeStrategy randomizer;
@@ -110,7 +110,7 @@ PaddedSobolSampler *PaddedSobolSampler::Create(const ParameterDictionary &parame
     int nsamp = parameters.GetOneInt("pixelsamples", 16);
     if (Options->pixelSamples)
         nsamp = *Options->pixelSamples;
-    if (Options->quickRender)
+    if (Options->quickRender && !Options->pixelSamples)
         nsamp = 1;
     int seed = parameters.GetOneInt("seed", Options->seed);
 
@@ -149,7 +149,7 @@ ZSobolSampler *ZSobolSampler::Create(const ParameterDictionary &parameters,
     int nsamp = parameters.GetOneInt("pixelsamples", 16);
     if (Options->pixelSamples)
         nsamp = *Options->pixelSamples;
-    if (Options->quickRender)
+    if (Options->quickRender && !Options->pixelSamples)
         nsamp = 1;
     int seed = parameters.GetOneInt("seed", Options->seed);
 
@@ -211,7 +211,7 @@ PMJ02BNSampler *PMJ02BNSampler::Create(const ParameterDictionary &parameters,
     int nsamp = parameters.GetOneInt("pixelsamples", 16);
     if (Options->pixelSamples)
         nsamp = *Options->pixelSamples;
-    if (Options->quickRender)
+    if (Options->quickRender && !Options->pixelSamples)
         nsamp = 1;
     int seed = parameters.GetOneInt("seed", Options->seed);
     return alloc.new_object<PMJ02BNSampler>(nsamp, seed, alloc);
@@ -261,7 +261,7 @@ SobolSampler *SobolSampler::Create(const ParameterDictionary &parameters,
     int nsamp = parameters.GetOneInt("pixelsamples", 16);
     if (Options->pixelSamples)
         nsamp = *Options->pixelSamples;
-    if (Options->quickRender)
+    if (Options->quickRender && !Options->pixelSamples)
         nsamp = 1;
 
     RandomizeStrategy randomizer;
@@ -311,7 +311,7 @@ StratifiedSampler *StratifiedSampler::Create(const ParameterDictionary &paramete
         CHECK_EQ(nSamples, xSamples * ySamples);
         LOG_VERBOSE("xSamples %d ySamples %d", xSamples, ySamples);
     }
-    if (Options->quickRender)
+    if (Options->quickRender && !Options->pixelSamples)
         xSamples = ySamples = 1;
     int seed = parameters.GetOneInt("seed", Options->seed);
 

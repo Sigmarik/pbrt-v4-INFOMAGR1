@@ -72,8 +72,8 @@ Rendering options:
   --pixelstats                  Record per-pixel statistics and write additional images
                                 with their values.
   --quick                       Automatically reduce a number of quality settings
-                                to render more quickly.
-  --quiet                       Suppress all text output other than error messages.
+                                to render more quickly (--spp still sets the sample count).
+  --quiet                      Suppress all text output other than error messages.
   --render-coord-sys <name>     Coordinate system to use for the scene when rendering,
                                 where name is "camera", "cameraworld", or "world".
   --seed <n>                    Set random number generator seed. Default: 0.

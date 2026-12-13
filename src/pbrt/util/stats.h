@@ -28,7 +28,7 @@ class StatRegisterer {
 };
 
 // Never reset; the integrator attributes their per-ray deltas to ray categories
-extern thread_local int64_t traversalNodesVisited, triangleTestsPerformed;
+extern thread_local int64_t traversalNodesVisited, triangleTestsPerformed, interiorNodesExpanded;
 
 void StatsEnablePixelStats(const Bounds2i &b, const std::string &baseName);
 void StatsReportPixelStart(Point2i p);

@@ -639,6 +639,7 @@ pstd::optional<ShapeIntersection> BVHAggregate::Intersect(const Ray &ray,
                 currentNodeIndex = nodesToVisit[--toVisitOffset];
 
             } else {
+                ++interiorNodesExpanded;
                 currentNodeIndex = push_children_and_pop_nearest(*node, dirIsNeg, nodesToVisit,
                                                                  &toVisitOffset);
             }
@@ -681,6 +682,7 @@ bool BVHAggregate::IntersectP(const Ray &ray, Float tMax) const {
                     break;
                 currentNodeIndex = nodesToVisit[--toVisitOffset];
             } else {
+                ++interiorNodesExpanded;
                 currentNodeIndex = push_children_and_pop_nearest(*node, dirIsNeg, nodesToVisit,
                                                                  &toVisitOffset);
             }
