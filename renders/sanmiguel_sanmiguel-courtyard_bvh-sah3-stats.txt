@@ -1,0 +1,51 @@
+Statistics:
+  BVH
+    Interior nodes                                                2252794
+    Leaf nodes                                                    2253223
+    Nodes visited                                              8781793414
+    Primitives per leaf node                       2572061 /      2253223 (1.14x)
+  Diffuse rays
+    Nodes visited                                              2987210119
+    Rays                                                         19553381
+    Triangle tests                                              195893655
+  Geometry
+    Buffer cache hits                                  480 /         3171 (15.14%)
+    Triangles per mesh                             2503021 /          796 (3144.50x)
+  Integrator
+    Camera rays traced                                           17633280
+    Surface interactions                                         35413519
+  Intersections
+    Regular ray intersection tests                               54646738
+    Ray-Triangle intersection tests               74115023 /    499268773 (0.15x)
+  Memory
+    BVH                                                            157.16 MiB
+    Film pixels                                                      3.68 MiB
+    Image maps                                                     580.08 MiB
+    Light BVH                                                        0.05 kB
+    Primitives                                                      54.63 MiB
+    Redundant vertex and index buffers                              12.56 MiB
+    Triangles                                                       19.15 MiB
+    Unreported / unused                                            589.71 MiB
+  Per ray
+    Diffuse interior nodes expanded                                 74.800 avg [range 0 - 632]
+    Diffuse nodes visited                                           152.772 avg [range 1 - 1284]
+    Diffuse triangle tests                                          10.018 avg [range 0 - 415]
+    Primary interior nodes expanded                                 91.918 avg [range 28 - 581]
+    Primary nodes visited                                           187.113 avg [range 57 - 1212]
+    Primary triangle tests                                          8.368 avg [range 0 - 311]
+    Shadow interior nodes expanded                                  72.210 avg [range 14 - 599]
+    Shadow nodes visited                                            147.663 avg [range 29 - 1224]
+    Shadow triangle tests                                           9.332 avg [range 0 - 307]
+  Primary rays
+    Nodes visited                                              3299419753
+    Rays                                                         17633280
+    Triangle tests                                              147562827
+  Scene
+    Lights                                                              1
+    Materials                                                         300
+    Object instances created                                          428
+    Textures                                                         1069
+  Shadow rays
+    Nodes visited                                              1221801445
+    Rays                                                          8274257
+    Triangle tests                                               77214358
