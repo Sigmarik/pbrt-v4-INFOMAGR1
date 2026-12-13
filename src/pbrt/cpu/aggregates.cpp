@@ -1240,6 +1240,309 @@ KdTreeAggregate *KdTreeAggregate::Create(std::vector<Primitive> prims,
                                maxPrims, maxDepth);
 }
 
+STAT_MEMORY_COUNTER("Memory/BIH", bihTreeBytes);
+STAT_COUNTER("BIH/Interior nodes", bihInteriorNodes);
+STAT_COUNTER("BIH/Leaf nodes", bihLeafNodes);
+STAT_PIXEL_COUNTER("BIH/Nodes visited", bihNodesVisited);
+
+constexpr int MAX_BIH_DEPTH = 64;
+constexpr int BIH_BUCKET_COUNT = 12;
+constexpr int BIH_SPLIT_COUNT = BIH_BUCKET_COUNT - 1;
+
+// LinearBIHNode Definition
+struct LinearBIHNode {
+    // Interior: maximum of the left child and minimum of the right child along _axis_
+    Float clipPlanes[2];
+    int offset;  // interior: first of two adjacent children; leaf: first primitive
+    uint16_t nPrimitives;  // 0 -> interior node
+    uint8_t axis;
+};
+
+struct BIHSplitBucket {
+    int count = 0;
+    Float minLower = Infinity;
+    Float maxUpper = -Infinity;
+};
+
+struct BIHNodeToVisit {
+    int nodeIndex;
+    Float tMin, tMax;
+};
+
+static int bih_bucket_index(const Bounds3f &centroidBounds, const Point3f &centroid, int axis) {
+    int bucket = BIH_BUCKET_COUNT * centroidBounds.Offset(centroid)[axis];
+    return std::min(bucket, BIH_BUCKET_COUNT - 1);
+}
+
+static Float widen_up(Float t) {
+    return t * (t > 0 ? 1 + 2 * gamma(3) : 1 - 2 * gamma(3));
+}
+
+static Float widen_down(Float t) {
+    return t * (t > 0 ? 1 - 2 * gamma(3) : 1 + 2 * gamma(3));
+}
+
+// Returns false when the ray misses both children of the interior node
+static bool descend_bih_node(const LinearBIHNode &node, const Ray &ray, const Vector3f &invDir,
+                             const int dirIsNeg[3], Float tMax, int *nodeIndex,
+                             Float *nodeTMin, Float *nodeTMax, BIHNodeToVisit *nodesToVisit,
+                             int *toVisitCount) {
+    int axis = node.axis;
+    Float tLeftPlane = (node.clipPlanes[0] - ray.o[axis]) * invDir[axis];
+    Float tRightPlane = (node.clipPlanes[1] - ray.o[axis]) * invDir[axis];
+    int nearChild = node.offset + dirIsNeg[axis];
+    int farChild = node.offset + 1 - dirIsNeg[axis];
+    Float nearExit = widen_up(dirIsNeg[axis] ? tRightPlane : tLeftPlane);
+    Float farEntry = widen_down(dirIsNeg[axis] ? tLeftPlane : tRightPlane);
+
+    // Argument order keeps NaN plane distances (ray parallel to a plane through its
+    // origin) from narrowing the interval
+    Float tExit = std::min(*nodeTMax, tMax);
+    Float nearTMax = std::min(tExit, nearExit);
+    Float farTMin = std::max(*nodeTMin, farEntry);
+    bool visitNear = *nodeTMin <= nearTMax;
+    bool visitFar = farTMin <= tExit;
+
+    if (visitNear && visitFar) {
+        CHECK_LT(*toVisitCount, MAX_BIH_DEPTH);
+        nodesToVisit[(*toVisitCount)++] = {farChild, farTMin, tExit};
+        *nodeIndex = nearChild;
+        *nodeTMax = nearTMax;
+    } else if (visitNear) {
+        *nodeIndex = nearChild;
+        *nodeTMax = nearTMax;
+    } else if (visitFar) {
+        *nodeIndex = farChild;
+        *nodeTMin = farTMin;
+        *nodeTMax = tExit;
+    }
+    return visitNear || visitFar;
+}
+
+static bool pop_bih_node(const BIHNodeToVisit *nodesToVisit, int *toVisitCount, Float tMax,
+                         int *nodeIndex, Float *nodeTMin, Float *nodeTMax) {
+    while (*toVisitCount > 0) {
+        const BIHNodeToVisit &entry = nodesToVisit[--*toVisitCount];
+        if (entry.tMin <= tMax) {
+            *nodeIndex = entry.nodeIndex;
+            *nodeTMin = entry.tMin;
+            *nodeTMax = entry.tMax;
+            return true;
+        }
+    }
+    return false;
+}
+
+// BIHAggregate Method Definitions
+BIHAggregate::BIHAggregate(std::vector<Primitive> prims, int maxPrimsInNode)
+    : maxPrimsInNode(std::min(255, maxPrimsInNode)), primitives(std::move(prims)) {
+    CHECK(!primitives.empty());
+    std::vector<BVHPrimitive> bihPrimitives(primitives.size());
+    for (size_t primIndex = 0; primIndex < primitives.size(); ++primIndex) {
+        bihPrimitives[primIndex] = BVHPrimitive(primIndex, primitives[primIndex].Bounds());
+        bounds = Union(bounds, bihPrimitives[primIndex].bounds);
+    }
+
+    std::vector<LinearBIHNode> linearNodes(1);
+    buildRecursive(linearNodes, 0, pstd::span<BVHPrimitive>(bihPrimitives), 0, bounds, 0);
+
+    std::vector<Primitive> orderedPrims(primitives.size());
+    for (size_t primIndex = 0; primIndex < primitives.size(); ++primIndex)
+        orderedPrims[primIndex] = primitives[bihPrimitives[primIndex].primitiveIndex];
+    primitives.swap(orderedPrims);
+
+    nodes = new LinearBIHNode[linearNodes.size()];
+    std::copy(linearNodes.begin(), linearNodes.end(), nodes);
+    LOG_VERBOSE("BIH created with %d nodes for %d primitives", (int)linearNodes.size(),
+                (int)primitives.size());
+    bihTreeBytes += linearNodes.size() * sizeof(LinearBIHNode) + sizeof(*this) +
+                    primitives.size() * sizeof(primitives[0]);
+}
+
+void BIHAggregate::buildRecursive(std::vector<LinearBIHNode> &linearNodes, int nodeIndex,
+                                  pstd::span<BVHPrimitive> bihPrimitives, int firstPrimOffset,
+                                  const Bounds3f &region, int depth) {
+    int primitiveCount = bihPrimitives.size();
+    auto makeLeaf = [&]() {
+        CHECK_LT(primitiveCount, 65536);
+        LinearBIHNode &leaf = linearNodes[nodeIndex];
+        leaf.offset = firstPrimOffset;
+        leaf.nPrimitives = primitiveCount;
+        leaf.axis = 0;
+        ++bihLeafNodes;
+    };
+    Float regionArea = region.SurfaceArea();
+    if (primitiveCount <= 1 || depth >= MAX_BIH_DEPTH || regionArea == 0) {
+        makeLeaf();
+        return;
+    }
+
+    Bounds3f centroidBounds;
+    for (const BVHPrimitive &prim : bihPrimitives)
+        centroidBounds = Union(centroidBounds, prim.Centroid());
+
+    // Child regions are the node region cut by a single plane each, which is exactly
+    // what traversal clips the ray interval against
+    int bestAxis = -1;
+    int bestSplit = -1;
+    Float bestCost = Infinity;
+    Float bestClipPlanes[2] = {};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (centroidBounds.pMin[axis] == centroidBounds.pMax[axis])
+            continue;
+
+        BIHSplitBucket buckets[BIH_BUCKET_COUNT];
+        for (const BVHPrimitive &prim : bihPrimitives) {
+            BIHSplitBucket &bucket = buckets[bih_bucket_index(centroidBounds, prim.Centroid(), axis)];
+            ++bucket.count;
+            bucket.minLower = std::min(bucket.minLower, prim.bounds.pMin[axis]);
+            bucket.maxUpper = std::max(bucket.maxUpper, prim.bounds.pMax[axis]);
+        }
+
+        int leftCounts[BIH_SPLIT_COUNT];
+        Float leftMaxima[BIH_SPLIT_COUNT];
+        int leftCount = 0;
+        Float leftMax = -Infinity;
+        for (int split = 0; split < BIH_SPLIT_COUNT; ++split) {
+            leftCount += buckets[split].count;
+            leftMax = std::max(leftMax, buckets[split].maxUpper);
+            leftCounts[split] = leftCount;
+            leftMaxima[split] = leftMax;
+        }
+
+        int rightCount = 0;
+        Float rightMin = Infinity;
+        for (int split = BIH_SPLIT_COUNT - 1; split >= 0; --split) {
+            rightCount += buckets[split + 1].count;
+            rightMin = std::min(rightMin, buckets[split + 1].minLower);
+            if (leftCounts[split] == 0 || rightCount == 0)
+                continue;
+
+            Bounds3f leftRegion = region;
+            leftRegion.pMax[axis] = std::min(region.pMax[axis], leftMaxima[split]);
+            Bounds3f rightRegion = region;
+            rightRegion.pMin[axis] = std::max(region.pMin[axis], rightMin);
+            Float cost = leftCounts[split] * leftRegion.SurfaceArea() +
+                         rightCount * rightRegion.SurfaceArea();
+            if (cost < bestCost) {
+                bestCost = cost;
+                bestAxis = axis;
+                bestSplit = split;
+                bestClipPlanes[0] = leftRegion.pMax[axis];
+                bestClipPlanes[1] = rightRegion.pMin[axis];
+            }
+        }
+    }
+
+    Float splitCost = 1.f / 2.f + bestCost / regionArea;
+    bool leafIsCheaper = primitiveCount <= maxPrimsInNode && splitCost >= primitiveCount;
+    if (bestAxis < 0 || leafIsCheaper) {
+        makeLeaf();
+        return;
+    }
+
+    auto midIter = std::partition(bihPrimitives.begin(), bihPrimitives.end(),
+                                  [&](const BVHPrimitive &prim) {
+                                      return bih_bucket_index(centroidBounds, prim.Centroid(),
+                                                              bestAxis) <= bestSplit;
+                                  });
+    int mid = midIter - bihPrimitives.begin();
+    CHECK(mid > 0 && mid < primitiveCount);
+
+    int childIndex = linearNodes.size();
+    linearNodes.resize(childIndex + 2);
+    LinearBIHNode &node = linearNodes[nodeIndex];
+    node.clipPlanes[0] = bestClipPlanes[0];
+    node.clipPlanes[1] = bestClipPlanes[1];
+    node.offset = childIndex;
+    node.nPrimitives = 0;
+    node.axis = bestAxis;
+    ++bihInteriorNodes;
+
+    Bounds3f leftRegion = region;
+    leftRegion.pMax[bestAxis] = bestClipPlanes[0];
+    Bounds3f rightRegion = region;
+    rightRegion.pMin[bestAxis] = bestClipPlanes[1];
+    buildRecursive(linearNodes, childIndex, bihPrimitives.subspan(0, mid), firstPrimOffset,
+                   leftRegion, depth + 1);
+    buildRecursive(linearNodes, childIndex + 1, bihPrimitives.subspan(mid),
+                   firstPrimOffset + mid, rightRegion, depth + 1);
+}
+
+pstd::optional<ShapeIntersection> BIHAggregate::Intersect(const Ray &ray, Float tMax) const {
+    Float nodeTMin, nodeTMax;
+    if (!nodes || !bounds.IntersectP(ray.o, ray.d, tMax, &nodeTMin, &nodeTMax))
+        return {};
+    pstd::optional<ShapeIntersection> si;
+    Vector3f invDir(1 / ray.d.x, 1 / ray.d.y, 1 / ray.d.z);
+    int dirIsNeg[3] = {int(invDir.x < 0), int(invDir.y < 0), int(invDir.z < 0)};
+    BIHNodeToVisit nodesToVisit[MAX_BIH_DEPTH];
+    int toVisitCount = 0;
+    int nodeIndex = 0;
+    int nodesVisited = 0;
+    while (true) {
+        ++nodesVisited;
+        const LinearBIHNode &node = nodes[nodeIndex];
+        if (node.nPrimitives > 0) {
+            for (int primIndex = 0; primIndex < node.nPrimitives; ++primIndex) {
+                pstd::optional<ShapeIntersection> primSi =
+                    primitives[node.offset + primIndex].Intersect(ray, tMax);
+                if (primSi) {
+                    si = primSi;
+                    tMax = si->tHit;
+                }
+            }
+        } else if (descend_bih_node(node, ray, invDir, dirIsNeg, tMax, &nodeIndex, &nodeTMin,
+                                    &nodeTMax, nodesToVisit, &toVisitCount)) {
+            continue;
+        }
+        if (!pop_bih_node(nodesToVisit, &toVisitCount, tMax, &nodeIndex, &nodeTMin,
+                          &nodeTMax))
+            break;
+    }
+
+    bihNodesVisited += nodesVisited;
+    traversalNodesVisited += nodesVisited;
+    return si;
+}
+
+bool BIHAggregate::IntersectP(const Ray &ray, Float tMax) const {
+    Float nodeTMin, nodeTMax;
+    if (!nodes || !bounds.IntersectP(ray.o, ray.d, tMax, &nodeTMin, &nodeTMax))
+        return false;
+    Vector3f invDir(1 / ray.d.x, 1 / ray.d.y, 1 / ray.d.z);
+    int dirIsNeg[3] = {int(invDir.x < 0), int(invDir.y < 0), int(invDir.z < 0)};
+    BIHNodeToVisit nodesToVisit[MAX_BIH_DEPTH];
+    int toVisitCount = 0;
+    int nodeIndex = 0;
+    int nodesVisited = 0;
+    bool hit = false;
+    while (!hit) {
+        ++nodesVisited;
+        const LinearBIHNode &node = nodes[nodeIndex];
+        if (node.nPrimitives > 0) {
+            for (int primIndex = 0; primIndex < node.nPrimitives && !hit; ++primIndex)
+                hit = primitives[node.offset + primIndex].IntersectP(ray, tMax);
+        } else if (descend_bih_node(node, ray, invDir, dirIsNeg, tMax, &nodeIndex, &nodeTMin,
+                                    &nodeTMax, nodesToVisit, &toVisitCount)) {
+            continue;
+        }
+        if (!hit && !pop_bih_node(nodesToVisit, &toVisitCount, tMax, &nodeIndex, &nodeTMin,
+                                  &nodeTMax))
+            break;
+    }
+
+    bihNodesVisited += nodesVisited;
+    traversalNodesVisited += nodesVisited;
+    return hit;
+}
+
+BIHAggregate *BIHAggregate::Create(std::vector<Primitive> prims,
+                                   const ParameterDictionary &parameters) {
+    int maxPrimsInNode = parameters.GetOneInt("maxnodeprims", 4);
+    return new BIHAggregate(std::move(prims), maxPrimsInNode);
+}
+
 Primitive CreateAccelerator(const std::string &name, std::vector<Primitive> prims,
                             const ParameterDictionary &parameters) {
     Primitive accel = nullptr;
@@ -1247,6 +1550,8 @@ Primitive CreateAccelerator(const std::string &name, std::vector<Primitive> prim
         accel = BVHAggregate::Create(std::move(prims), parameters);
     else if (name == "kdtree")
         accel = KdTreeAggregate::Create(std::move(prims), parameters);
+    else if (name == "bih")
+        accel = BIHAggregate::Create(std::move(prims), parameters);
     else
         ErrorExit("%s: accelerator type unknown.", name);
 

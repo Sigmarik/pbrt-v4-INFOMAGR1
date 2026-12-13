@@ -55,7 +55,7 @@ Rendering options:
   --gpu-device <index>          Use specified GPU for rendering.)"
 #endif
             R"(
-  --aggregate <name>            Override the scene's accelerator ("bvh" or "kdtree").
+  --aggregate <name>            Override the scene's accelerator ("bvh", "kdtree" or "bih").
   --splitmethod <name>          Override the BVH split method ("sah", "sah3", "hlbvh",
                                 "middle" or "equal").
   --bvh4                        Collapse the built BVH into a 4-wide BVH.
