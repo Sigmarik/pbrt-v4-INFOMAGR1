@@ -2,11 +2,7 @@
 
 ## 1. What this repository is
 
-- **Base:** an unmodified fork of [pbrt-v4](https://github.com/mmp/pbrt-v4) (Pharr, Jakob & Humphreys, *Physically Based Rendering*, 4th ed.).
-  - `origin`: `Sigmarik/pbrt-v4-INFOMAGR1`
-  - `upstream`: `mmp/pbrt-v4`
-- **Branches:** `master` mirrors upstream. `dev/bvh` is the working branch and is currently identical to `master`, so no course code has been written yet.
-- **Goal (inferred from the repo and branch names):** a project for INFOMAGR (*Advanced Graphics*) about **BVH acceleration structures**. You implement or improve ray/scene intersection in pbrt's CPU renderer, then measure the result: build time, traversal cost and render time.
+- **Base:** an unmodified fork of [pbrt-v4](https://github.com/mmp/pbrt-v4) (Pharr, Jakob & Humphreys, *Physically Based Rendering*, 4th ed.)
 
 pbrt already has a full BVH implementation, so it serves as the baseline and the test harness:
 
@@ -27,10 +23,6 @@ pbrt already has a full BVH implementation, so it serves as the baseline and the
 
 ```powershell
 git clone --recursive https://github.com/Sigmarik/pbrt-v4-INFOMAGR1.git
-```
-
-```powershell
-git checkout dev/bvh
 ```
 
 If you cloned without `--recursive`, or after you pull changes to submodules:
@@ -83,6 +75,7 @@ Useful CMake options (`-D…=ON/OFF`):
 ```powershell
 .\build\Release\pbrt.exe ..\pbrt-v4-scenes\killeroos\killeroo-simple.pbrt --outfile out.exr --stats
 ```
+You can also render every scene used in the report using `render_everything.ipynb` and run it using python. Don't forget to also install necessary pip packages for it to work correctly.
 
 Flags that matter most when benchmarking:
 
@@ -122,88 +115,7 @@ The default is `"bvh"` with SAH and `maxnodeprims 4`.
 
 Use this to check that a new BVH produces **the same image** as the reference BVH. Intersection results must not change; only speed should.
 
-## 5. Developing a new or modified BVH
-
-### Option A: modify `BVHAggregate` in place
-This is the simplest option for experiments such as a different SAH binning, a different leaf size, node layout or traversal order. Edit `buildRecursive`, `flattenBVH`, `Intersect` and `IntersectP` in `aggregates.cpp`. Keep the upstream version reachable on `master` so you can compare against it.
-
-### Option B: add a new aggregate type (recommended for an assignment)
-This lets you switch between the original and your version from the scene file or the command line, which makes side-by-side benchmarks easy.
-
-1. **Declare it** in `src/pbrt/cpu/aggregates.h`:
-   ```cpp
-   class MyBVHAggregate {
-     public:
-       static MyBVHAggregate *Create(std::vector<Primitive> prims,
-                                     const ParameterDictionary &parameters);
-       Bounds3f Bounds() const;
-       pstd::optional<ShapeIntersection> Intersect(const Ray &ray, Float tMax) const;
-       bool IntersectP(const Ray &ray, Float tMax) const;
-     private:
-       std::vector<Primitive> primitives;
-       // your nodes ...
-   };
-   ```
-   You can also put it in new files such as `src/pbrt/cpu/mybvh.h/.cpp`. In that case, add both files to the `PBRT_SOURCE` and `PBRT_HEADERS` lists in `CMakeLists.txt`, next to `src/pbrt/cpu/aggregates.cpp` (~l.593 and ~l.600).
-2. **Register it in the tagged pointer** in `src/pbrt/cpu/primitive.h`:
-   ```cpp
-   class MyBVHAggregate;   // forward declaration
-   class Primitive : public TaggedPointer<SimplePrimitive, GeometricPrimitive,
-       TransformedPrimitive, AnimatedPrimitive, BVHAggregate, KdTreeAggregate,
-       MyBVHAggregate> { ... };
-   ```
-   Make sure `primitive.cpp` includes the header that defines it, so the dispatch lambdas compile.
-3. **Hook it into the factory** in `CreateAccelerator` at the end of `aggregates.cpp`:
-   ```cpp
-   else if (name == "mybvh")
-       accel = MyBVHAggregate::Create(std::move(prims), parameters);
-   ```
-4. **Add statistics** in the same style as the existing BVH, so `--stats` reports them:
-   ```cpp
-   STAT_COUNTER("MyBVH/Leaf nodes", myLeafNodes);
-   STAT_PIXEL_COUNTER("MyBVH/Nodes visited", myNodesVisited);
-   STAT_MEMORY_COUNTER("Memory/MyBVH", myTreeBytes);
-   ```
-5. **Select it** in a scene with `Accelerator "mybvh"`. To test against many scenes without editing them, add a temporary command-line override in `src/pbrt/cmd/pbrt.cpp` and `options.h`, or keep small wrapper `.pbrt` files that set `Accelerator` and then `Include` the original scene's world block.
-
-### Things to respect in an aggregate
-- `Intersect(ray, tMax)` must return the **closest** hit with `t < tMax`. Shrink `tMax` as hits are found.
-- `IntersectP` is for shadow rays and may return at the **first** hit.
-- Precompute `invDir` and `dirIsNeg` once per ray. pbrt's `Bounds3::IntersectP(o, tMax, invDir, dirIsNeg)` is a robust slab test that you can reuse.
-- Build time is measured too. pbrt builds in parallel using `ParallelFor` and `ThreadLocal<Allocator>`. Follow that pattern or document why your build is serial.
-- Instancing: `TransformedPrimitive` wraps a nested aggregate, so your BVH can end up as **both** a top-level and a bottom-level structure. Make sure `Bounds()` is correct.
-- Data-layout tricks such as 32-byte nodes and children stored next to each other live in `LinearBVHNode`, which is aligned to 32 bytes. Cache behaviour shows up directly in render time.
-
-### Tests
-Add a test, for example in `src/pbrt/cpu/aggregates_test.cpp` (and add it to `PBRT_TEST_SOURCE` in `CMakeLists.txt`). A good test builds both `BVHAggregate` and your aggregate over random triangles or spheres, shoots many random rays, and checks that the hit `t` values match. Run:
-
-```powershell
-.\build\Release\pbrt_test.exe --test-filter "*BVH*"
-```
-
-`integrators_test.cpp` shows how to build primitives and an aggregate by hand.
-
-## 6. Benchmarking workflow
-
-1. Pick 3–5 scenes from `pbrt-v4-scenes` with different characteristics: a few big meshes (`killeroos`, `dragon`), many instances (`landscape`, `ecosys`) and a scene with large and small triangles mixed together (`sanmiguel`, `bistro`).
-2. Use the same build, `--seed`, `--spp` and `--nthreads` for every configuration.
-3. Record from `--stats`: BVH build time, nodes, memory, *nodes visited per pixel* and total render time. Run each configuration several times and report the median.
-4. Check correctness with `imgtool diff` against the `"bvh" "sah"` reference.
-5. Use `--pixelstats` to make traversal heat maps for the report.
-
-## 7. Git workflow
-
-- Do the work on `dev/bvh` or feature branches off it. Keep `master` equal to upstream.
-- Pull in upstream fixes:
-  ```powershell
-  git fetch upstream
-  ```
-  ```powershell
-  git checkout master; git merge upstream/master; git checkout dev/bvh; git merge master
-  ```
-- Never commit build folders or rendered images. `*build*/` is already ignored. Add `*.exr` and `*.png` outputs to `.gitignore` if you render inside the repo.
-
-## 8. References
+## 85 References
 - PBRT 4th ed., Chapter 7 "Primitives and Intersection Acceleration": https://pbr-book.org/4ed/Primitives_and_Intersection_Acceleration
 - Upstream README in this repo (`README.md`): general build notes, GPU build and scene-file conventions.
 - pbrt-v4 scene file format: https://pbrt.org/fileformat-v4
