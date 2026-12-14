@@ -14,5 +14,4 @@ src/build
 *.jpg
 !renders/*
 
-doc/*.pdf
 /.venv

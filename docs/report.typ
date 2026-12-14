@@ -8,7 +8,7 @@
   Acceleration Structures],
   abstract: [
     This is a report for the first assignment of the INFOMAGR (Advanced Computer Graphics) course for Game and Media Technology students at Utrecht University.
-    The goal of this assignment is to experiment with acceleration structures for efficient ray/geometry intersection in path tracing. In this particularar assignment, we focus on three acceleration structures: Bounding Volume Hierarchy (BVH), _kd_-tree, and Octree. We will analyze their performance in terms of rendering time and memory usage, and discuss the trade-offs between them. Credits to Matt Pharr, Wenzel Jakob, and Greg Humphreys for the original PBRT codebase, which we used as a starting point for our implementation (https://github.com/mmp/pbrt-v3/). 
+    The goal of this assignment is to experiment with acceleration structures for efficient ray/geometry intersection in path tracing. In this particular assignment, we focus on three acceleration structures: Bounding Volume Hierarchy (BVH), _kd_-tree, and BIH. Our focus will be mainly analyzing their performance in terms of traversal steps and intersection tests, and discuss the trade-offs between them. Credits to Matt Pharr, Wenzel Jakob, and Greg Humphreys for the original PBRT codebase, which we used as a starting point for our implementation (https://github.com/mmp/pbrt-v3/). 
   ],
   authors: (
     (
@@ -31,20 +31,145 @@
 
 = Assignment description and goals
 
-In this assignment, we are tasked with implementing and analyzing three different acceleration structures for ray tracing: Bounding Volume Hierarchy (BVH), _kd_-tree, and Octree. Since majority of the task implementation has been completed from the repository, the division of labor will be as follows: Ilia Kudriashov implemented the Instrumentation, BFS flattening and 4-wide BVH, while Reza Faiz implemented the SAH modifications, BVH rendering and the project report. The goal of this assignment is to compare the performance of these acceleration structures in terms of rendering time and memory usage, and to discuss the trade-offs between them.
+In this assignment, we are tasked with implementing and analyzing three different acceleration structures for ray tracing: Bounding Volume Hierarchy (BVH), _kd_-tree, and BIH. We started from pbrt-v4, which already contains a BVH and a kd-tree, so the division of labor will be as follows: Ilia Kudriashov implemented the Instrumentation, BFS flattening and 4-wide BVH, and BIH, while Reza Faiz implemented the SAH modifications and the project report. The goal of this assignment is to compare the performance of these acceleration structures in terms of traversal steps and intersection tests, and to discuss the trade-offs between them.
 
 == Instrumentation
 
-For the instrumentation, we will be investigating the number of ray/geometry intersection tests performed during rendering. This will allow us to measure the efficiency of each acceleration structure in reducing the number of intersection tests, which is a key factor in rendering performance. We will also be measuring the memory usage of each acceleration structure, as this can have a significant impact on performance, especially for large scenes.
+For the instrumentation, we will be investigating the number of ray/geometry intersection tests performed during rendering. This will allow us to measure the efficiency of each acceleration structure in reducing the number of intersection tests, which is a key factor in rendering performance. We will also be measuring the memory usage of each acceleration structure, as this can have a significant impact on performance, especially for large scenes. In this assignment, we will be using Crown, Dam Break, LTE Orb, San Miguel scene to test the rendering performance of each acceleration structure. We will be using the same scenes for all three acceleration structures to ensure a fair comparison.
 
-== BVH
+== Comparison between BVH
 
-#lorem(50)
+In this instance, we will be comparing four versions of the BVH : 
 
-== _kd_-tree
+- *bvh-sah3*: a binned SAH build with 12 bins. Unlike pbrt's default SAH, which only tries the longest axis, we modified this version to try all three axes and picks the cheapest split. The SAH stops splitting when a leaf with up to 4 triangles is cheaper than splitting further.
+- *bvh4-sah3*: the same tree as bvh-sah3, but every second level is merged into its parent, so each node has up to four children. The leaves are exactly the same as in bvh-sah3.
+- *bvh-middle*: each node is split at the middle of its bounding box along the longest axis.
+- *bvh-equal*: each node is split so that both halves have the same number of triangles.
 
-#lorem(80)
+For each ray we count two things: the number of BVH nodes visited, and the number of ray/triangle tests. We record these separately for primary rays (from the camera), shadow rays (towards a light) and diffuse rays, and divide by the number of rays in each pixel to get the cost per ray. A higher cost means more work, so lower is better.
 
-== Octree
+As shown in figure @fig:bvh-sah-rendering, we will be using LTE Orb scene which has about 5.2 million triangles in a few large, smooth meshes with a lot of empty space around them. Dambreak scene was chosen because we are interested in what kind of geometry the simulation can produce with a glass-like materials. Crown has about 3.5 million triangles spread over 786 small parts that sit close together. San Miguel is a large courtyard with trees and arches with different camera positions, so we render it from three different cameras (courtyard, upstairs and in-tree) to see how the cost changes with the viewpoint. To keep the render times manageable, all scenes were rendered with pbrt's `--quick` option, which divides the resolution by four on each side, at 256 samples per pixel.
 
-#lorem(80)
+#figure(
+  image("./images/sah3-rendering.png"),
+  caption: "All BVH chosen scenes rendering with SAH modifications",
+)<fig:bvh-sah-rendering>
+
+=== LTE Orb
+
+#figure(
+  image("./images/bvh - ball.png"),
+  caption: "LTE Orb scene BVH rendering heatmaps",
+)<fig:bvh-ball-rendering>
+
+@fig:bvh-ball-rendering shows the rendered image and the cost per pixel for each BVH version. The rendered images in the first column are identical, which shows that all four versions find the same hits. The only difference between them is how much work it takes.
+
+The triangle tests (third column) look almost the same for every version. But, the node test (second column) are very different. The dark blue that forms straight lines and rectangles in these heat maps are the edges of bounding boxes. With bvh-sah3 and bvh4-sah3, the expensive areas stay close to the object and the background stays light, which boxes fit the geometry tightly, so rays in empty space are rejected after only a few tests. With bvh-middle, and even more with bvh-equal, large boxes reach far into the empty background, so even rays that only hit the floor have to visit many nodes. In every version, the most expensive pixels are on the edges of the objects. Rays that just touch an edge pass through many boxes without hitting anything early, so they cannot skip the boxes behind them.
+
+#figure(
+  image("images/ball - bvh plot distributions.png"),
+  caption: "LTE Orb scene BVH rendering plot distributions",
+)<fig:bvh-ball-plot-distributions>
+
+@fig:bvh-ball-plot-distributions shows a histograms of how many pixels cost per ray, so a curve in this histogram means that the further the curve is to the left the better it is. The triangle-test curves lie on top of each other for all four versions, but the node curves are clearly different. For bvh-sah3 and bvh4-sah3, most pixels need only about 25 to 30 node visits per primary ray. The bvh-middle curve is shifted to the right, and bvh-equal even more no pixel needs fewer than about 45 node visits. All four versions have a similar tail of very expensive pixels, which are the object edges. A better split method makes the common rays cheaper, but it does not remove the worst cases.
+
+=== Dambreak
+
+#figure(
+  image("images/bvh - dambreak.png"),
+  caption: "Dambreak scene BVH rendering heatmaps",
+) <fig:bvh-dambreak-rendering>
+
+In this scene, @fig:bvh-dambreak-rendering shows the result of a fluid simulation, which makes the triangles very unevenly spread and almost all of them are in the water, while the walls and the ground cover a much larger area with very few triangles. The water and the walls are both transparent.
+
+Because the tank is made of glass material, a primary ray from the camera usually stops at the front wall of the tank, since that is the first surface it hits. The primary-ray heat maps in @fig:bvh-dambreak-rendering therefore mostly show the cost of finding the glass wall and the ground, not the water behind it. The water only becomes visible in the diffuse rays, which travel through the glass into the water.
+
+The node heat maps show the difference between the split methods even more clearly than in LTE Orb. With bvh-sah3 and bvh4-sah3, the whole image is light. While bvh-middle shows large rectangular regions that appears in front of and around the tank. The middle split cuts the bounding box of the whole scene in half, and because the ground reaches far outside the tank, the first splits are made in mostly empty space around the tank instead of through the water. With bvh-equal, the entire image is dark, including the background.
+
+#figure(
+  image("images/dambreak - bvh plot distributions.png"),
+  caption: "Dambreak scene BVH rendering plot distributions",
+) <fig:bvh-dambreak-plot-distributions>
+
+The histograms in @fig:bvh-dambreak-plot-distributions shows how the cost per ray is spread over all pixels. A curve further to the left means that more pixels are cheap. For node visits, the difference between the split methods is very clear. With bvh-sah3 and bvh4-sah3, the primary-ray curves form tall, narrow peaks at about 20 to 30 node visits. The bvh-middle curve has its peaks further right, at about 45 to 55, with a small tail towards 100. The bvh-equal curve has no clear peak at all and spreads from about 45 to the end of the plotted range. Even the cheapest pixels with bvh-equal cost more than most pixels with SAH. Shadow rays and diffuse rays show the same pattern. For diffuse rays, bvh-sah3 and bvh4-sah3 curves peak just below 40 node visits followed by bvh-middle that is a little further right, while bvh-equal forms a wide hill between about 75 and 150.
+
+Compared with LTE Orb, Dambreak shows that the gap between the split methods grows when the triangles are spread unevenly. In LTE Orb, bvh-equal visits about 1.7 times as many nodes per primary ray as bvh-sah3, but in Dambreak it is about 3.5 times as many. The 4-wide BVH gains only about 2 percent on our measure.
+
+=== Crown
+
+Crown is a model of a royal crown with about 3.5 million triangles spread over 786 small parts that sit close together. With most of the parts packed tightly and the triangles that are spread over many small objects whose bounding boxes touch and overlap.
+
+#figure(
+  image("images/bvh - crown.png"),
+  caption: "Crown scene BVH rendering heatmaps",
+) <fig:bvh-crown-rendering>
+
+The node heat maps in @fig:bvh-crown-rendering show similar order as the other scenes. With bvh-sah3 and bvh4-sah3, the image is light, and only the outlines of the arches and the rows of pearls stand out. With bvh-middle, the crown itself becomes darker. With bvh-equal, the whole image is much darker, and especially the lower part of the image around the cushion the crown stands on. 
+
+#figure(
+  image("images/crown - bvh plot distributions.png"),
+  caption: "Crown scene BVH rendering plot distributions",
+) <fig:bvh-crown-plot-distributions>
+
+The histograms in @fig:bvh-crown-plot-distributions show that Crown has a much longer tail compared to the other two scenes. For primary rays, the SAH curves form a tall, narrow peak at about 30 to 50 node visits, followed by a lower tail towards about 200. While the bvh-middle peak lies a little further right, the bvh-equal curve starts much further at about 120 and has its main peaks between about 130 and 160, then continues as a long, flat tail to more than 500 node visits. 
+
+The shadow and diffuse rays show two separate groups of pixels. For shadow rays with SAH, there is a tall peak at about 25 to 30 node visits and a much lower, wide hump between about 60 and 200. For diffuse rays, there is a peak at about 20 and a wide hump around 100. With bvh-equal, the shadow-ray peak of both groups move far to the right, which is around 100, and the expensive group of bounce rays spreads out to more than 300 node visits. The 4-wide BVH again gives only a small gain. In the histograms, its curves lie very slightly to the left of those of bvh-sah3, and in @fig:bvh-plot-means its average is a few percent lower.
+
+In short, Crown shows how the split methods behave when the scene is made of many small objects close together. The SAH is again the clearly performs better, and the gap to bvh-equal is about as large as in Dambreak. But because the parts of the crown are packed so closely, some rays are expensive with every split method, and a better split method makes them cheaper without removing them.
+
+=== San Miguel - Courtyard, In-tree, and Upstairs
+
+San Miguel is a large courtyard of a Mexican house, with two floors of arcades, tables and chairs, potted plants and a large tree. The scene has about 2.5 million unique triangles with multiple kind of camera positions. We rendered San Miguel from three cameras : *Courtyard*, *Upstairs* and *In-tree*.
+
+#figure(
+  image("images/bvh - courtyard.png"),
+  caption: "San Miguel Courtyard scene BVH rendering heatmaps",
+) <fig:bvh-courtyard-rendering>
+
+#figure(
+  image("images/bvh - upstairs.png"),
+  caption: "San Miguel Upstairs scene BVH rendering heatmaps",
+) <fig:bvh-upstairs-rendering>
+
+#figure(
+  image("images/bvh - intree.png"),
+  caption: "San Miguel Intree scene BVH rendering heatmaps",
+) <fig:bvh-intree-rendering>
+
+In all three views, the most expensive pixels are not the objects close to the camera, but the places where rays have to travel far through the scene. In the courtyard view from figure @fig:bvh-courtyard-rendering, the branches of the tree are light in the node maps indicating a ray hits a nearby branch and then stops early. The expensive areas are the arcades and the sky seen through the gaps between the branches, because those rays pass close to many branches and leaves before they hit something far away. The in-tree view in figure @fig:bvh-intree-rendering proves this even more, with the camera that is surrounded by branches, almost every ray passes close to several of them, and the building behind the branches is the darkest part of the image. In the upstairs view from figure @fig:bvh-upstairs-rendering, most of the image is light, because most rays hit the nearby walls, ceiling and columns of the gallery. Only the potted plants and the view through the arches into the garden are expensive.
+
+The node heat maps follow the same idea but highlight different objects. The darkest areas are the edgos of leaves in the courtyard view, the edges of plants in the upstairs view, and the edges of thin branches in the in-tree view, together with the legs of the chairs and tables. These are all places where many small or thin triangles lie close together, and where a ray often passes right next to a triangle without hitting it, or hits a see-through part of a leaf and has to continue. The order of the split methods is the same as in the other scenes and in all three views with bvh-sah3 and bvh4-sah3 are the lightest, bvh-middle is darker, and bvh-equal is the darkest.
+
+#figure(
+  image("images/courtyard - bvh plot distributions.png"),
+  caption: "Courtyard BVH rendering plot distributions",
+) <fig:bvh-courtyard-plot-distributions>
+
+#figure(
+  image("images/upstairs - bvh plot distributions.png"),
+  caption: "Upstairs BVH rendering plot distributions",
+) <fig:bvh-upstairs-plot-distributions>
+
+#figure(
+  image("images/intree - bvh plot distributions.png"),
+  caption: "Intree BVH rendering plot distributions",
+) <fig:bvh-intree-plot-distributions>
+
+Even though all three views show the same building, the cost per ray is very different. For primary rays, @fig:bvh-plot-means shows that with SAH, the in-tree view needs about 230 node visits per ray, the courtyard view about 185, and the upstairs view about 145. The histograms in figure @fig:bvh-courtyard-plot-distributions, @fig:bvh-upstairs-plot-distributions, and @fig:bvh-intree-plot-distributions show the same difference in more detail. In the courtyard view, most primary rays with SAH need about 100 to 200 node visits, while in the in-tree view the SAH curve is much wider and reaches over 400. From figure @fig:bvh-plot-means we can also observer that the in-tree view also needs the most triangle tests, about 14 per primary ray, against about 8 for the courtyard view and about 5 for the upstairs view. The cost of a primary ray therefore depends strongly on what the camera sees: nearby, simple surfaces are cheap, and views through thin, complex geometry such as branches are expensive.
+
+The shadow rays show a different order. Here the upstairs view is the most expensive (about 180 node visits per ray with SAH) and the in-tree view the cheapest (about 120), the opposite of the primary rays. Shadow rays start at the surfaces the camera sees. So a shadow ray probably has to objecs in front of the cameras first before reaching the light in the upstairs view. While in the in-tree view, most visible points lie on the branches outside, with a fairly open path to the sky.
+
+The diffuse rays, on the other hand, cost about the same in all three views, which is about 145 to 150 node visits per ray with SAH. In the histograms, the SAH curves for diffuse rays form a narrow peak at about 150 in both the courtyard and the in-tree view. Diffuse rays leave the surfaces in all directions and explore the whole courtyard, no matter where the camera is, so their cost depends on the scene rather than on the viewpoint.
+
+=== BVH Scene Rendering Comparison Conclusions
+
+In conclusion, based from all previous experiments in different scenes and scenarios, we can conclude that San Miguel scene is the most expensive scene in our tests. We can also observer from figure @fig:bvh-plot-means, that with SAH, a primary ray needs about 145 to 230 node visits here, compared with about 30 in Dambreak, about 55 in LTE Orb and about 70 in Crown. The same holds for shadow and diffuse rays, and for triangle tests. San Miguel only has 2.5 million unique triangles compared to LTE Orb (about 5.2 million) and Crown (about 3.5 million), which means that what makes it expensive is how the geometry is arranged. In LTE Orb and Dambreak, most rays either miss the object or hit a large, smooth surface early. In San Miguel, many rays pass close to thin branches, leaves, chairs and columns before they hit something, and the see-through leaves make them continue even after a hit. The cost of a ray depends much more on this arrangement than on the number of triangles, which is what we expect from a tree structure, whose cost grows only slowly with the number of triangles.
+
+#figure(
+  image("images/plot means bvh.png"),
+  caption: "All BVH chosen scenes rendering performances means comparison",
+) <fig:bvh-plot-means>
+
+Figure @fig:bvh-plot-means shows the average cost per ray for all six views. Across all scenes, the order of the BVH versions never changes, showing that bvh-sah3 and bvh4-sah3 need the fewest node visits, bvh-middle more, and bvh-equal the most. How large the gap is depends on the scene. bvh-equal needs about 1.7 times as many node visits per primary ray as SAH in LTE Orb, about 2.2 to 2.8 times as many in the San Miguel views, and about 3.5 times as many in Crown and Dambreak. The gap is largest where the triangles are spread most unevenly. For example, in Dambreak almost all triangles are in the water, and in Crown they are packed into many small parts. Splitting by count ignores where the triangles are, and these scenes punish that most. The number of triangle tests, on the other hand, depends much less on the split method in any scene, so the main benefit of the SAH is that it reduces the number of nodes a ray has to visit. Finally, the 4-wide BVH gives a small but consistent gain of a few percent in every scene.
+
+== Comparison between SAH, _kd_-tree, and BIH
